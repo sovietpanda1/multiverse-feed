@@ -46,6 +46,7 @@ describe('online play with the real client code', () => {
     while (sess.mode === 'connecting' && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 50));
     expect(sess.mode).toBe('online');
     expect(sess.spec?.genome, 'the room runs a generated game').toHaveLength(200);
+    expect(sess.spec?.id, 'a new room runs the game this player was offered in their feed').toBe(s.id);
     // an RtState the 3D view can draw — not the turn-based D&D state
     expect(Array.isArray(sess.state?.ents)).toBe(true);
     expect(sess.state!.ents.some((e) => e.kind === 'avatar')).toBe(true);

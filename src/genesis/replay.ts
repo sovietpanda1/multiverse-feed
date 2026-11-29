@@ -65,12 +65,22 @@ export function decodeLog(log: number[]): QInput[] {
 
 // ---------------------------------------------------------------- outcome (one formula, client + server)
 /** won / perf of a finished live session for one player (genres/live.ts uses the same) */
-export function liveOutcome(s: RtState, playerId: string): { won: boolean; perf: number } {
+export function liveOutcome(s: RtState, playerId: string): { won: boolean; perf: number; afk: boolean } {
   const pl = s.players.find((p) => p.id === playerId);
   const top = Math.max(1, ...s.players.map((p) => p.score));
-  const won = !!s.result?.won.includes(playerId);
-  const perf = Math.max(0, Math.min(1, won ? 0.7 + 0.3 * ((pl?.score ?? 0) / top) : 0.6 * ((pl?.score ?? 0) / top)));
-  return { won, perf };
+  // AFK protection: bots on your team must not win (and farm XP) for someone who never played.
+  // Participation = seconds of real input, tracked by the Genesis adapter (same on client, server, replay).
+  const afk = isAfk(s, pl);
+  const won = !afk && !!s.result?.won.includes(playerId);
+  const perf = afk ? 0 : Math.max(0, Math.min(1, won ? 0.7 + 0.3 * ((pl?.score ?? 0) / top) : 0.6 * ((pl?.score ?? 0) / top)));
+  return { won, perf, afk };
+}
+
+/** fewer than min(8 s, 20% of the session) of input → away from keyboard */
+export function isAfk(s: RtState, pl: RtState['players'][number] | undefined): boolean {
+  const active = pl?.data.active;
+  if (!pl || pl.bot || active === undefined) return false; // legacy sims don't track participation
+  return active < Math.min(8, 0.2 * s.t);
 }
 
 /** a swiped-away session: no win, half credit for the time played */

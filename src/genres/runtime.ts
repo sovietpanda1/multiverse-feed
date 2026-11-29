@@ -63,6 +63,8 @@ export interface GameResult {
 export interface GameContext {
   world: World;
   spec: GameSpec;
+  /** show another spec in the feed's header (an online room running a different game) */
+  showSpec?: (spec: GameSpec) => void;
   /** projected local parameters, by key (filled in place at swap) */
   p: Record<string, number>;
   input: InputState;

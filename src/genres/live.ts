@@ -21,6 +21,7 @@ import { openLiveSession, type LiveSession } from '../net/liveSession';
 import { playerName } from '../net/coopSession';
 import { loadDndAssets, progress as assetProgress, type DndAssets } from '../three/assets';
 import { RtView } from '../three/rtView';
+import { FlatView } from '../render/flatView';
 import { genesisSync } from '../genesis/engine';
 import { genesisSimFor } from '../genesis/sim';
 import { liveOutcome } from '../genesis/replay';
@@ -36,6 +37,9 @@ const ZOOM: Partial<Record<GenreId, number>> = { battlegrounds: 1.1, sport: 1.3,
 const BTN_BIG = 74;
 
 let sharedView: RtView | null = null;
+/** 2D fallback when WebGL is unavailable or the 3D assets fail (remembered for the whole visit) */
+let sharedFlat: FlatView | null = null;
+let webglBroken = false;
 let sharedAssets: DndAssets | null = null;
 
 interface Rect {
@@ -51,7 +55,9 @@ export function createLive(genre: GenreId): GenreRuntime {
   let sim: RtSim = RT_SIMS[genre] ?? (RT_SIMS.roguelike as RtSim);
   let simSpecId = '';
   let session: LiveSession | null = null;
-  let view: RtView | null = null;
+  let view: RtView | FlatView | null = null;
+  /** bumps on every enter/exit: a world that finishes loading after the player left must not start a game */
+  let epoch = 0;
   let lastDt = 1 / 60;
   let pred: Ent | null = null;
   let lastStateRef: RtState | null = null;
@@ -378,23 +384,45 @@ export function createLive(genre: GenreId): GenreRuntime {
       simSpecId = ctx.spec.id;
       const hasDom = typeof localStorage !== 'undefined';
       const id = (hasDom && localStorage.getItem('mvrs.player.v1')) || 'player-local-0001';
-      session = openLiveSession(sim, ctx.spec, { id, name: hasDom ? playerName() : 'You', bot: false, p: { ...ctx.p } }, typeof WebSocket === 'undefined' ? 0 : 2500);
+      const my = ++epoch;
+      // the game (and its clock) starts only once the player can SEE the world
+      const start = () => {
+        if (my !== epoch || session) return;
+        session = openLiveSession(sim, ctx.spec, { id, name: hasDom ? playerName() : 'You', bot: false, p: { ...ctx.p } }, typeof WebSocket === 'undefined' ? 0 : 2500);
+      };
       if (import.meta.env?.DEV) (globalThis as unknown as { __live: () => LiveSession | null }).__live = () => session;
-      const canvas = showGlCanvas();
-      if (canvas) {
-        void loadDndAssets().then((a) => {
-          sharedAssets = a;
-          if (!session) return;
-          if (!sharedView) sharedView = new RtView(canvas, a);
-          view = sharedView;
-          view.mode = sim.camera;
-          const r = glSize();
-          view.resize(r.w, r.h);
-        });
+      const flat = () => {
+        hideGlCanvas();
+        sharedFlat ??= new FlatView();
+        view = sharedFlat;
+        view.mode = sim.camera;
+        start();
+      };
+      const canvas = webglBroken ? null : showGlCanvas();
+      if (typeof document === 'undefined') start(); // headless (tests, server-side tools)
+      else if (!canvas) flat();
+      else {
+        loadDndAssets()
+          .then((a) => {
+            sharedAssets = a;
+            if (my !== epoch) return;
+            if (!sharedView) sharedView = new RtView(canvas, a); // throws without WebGL
+            view = sharedView;
+            view.mode = sim.camera;
+            const r = glSize();
+            view.resize(r.w, r.h);
+            start();
+          })
+          .catch((err) => {
+            console.warn('[live] 3D view unavailable → 2D view', err);
+            webglBroken = true;
+            if (my === epoch) flat();
+          });
       }
     },
 
     exit() {
+      epoch++;
       session?.close();
       session = null;
       view?.clear(); // keep the renderer (one WebGL context for the whole feed)
@@ -412,6 +440,7 @@ export function createLive(genre: GenreId): GenreRuntime {
         sim = genesisSimFor(session.spec);
         simSpecId = session.spec.id;
         if (view) view.mode = sim.camera;
+        ctx.showSpec?.(session.spec);
       }
       for (const e of session.drain()) onEvent(ctx, e);
       for (const l of ui.log) l.t -= dt;
@@ -438,7 +467,7 @@ export function createLive(genre: GenreId): GenreRuntime {
       if (s.result) {
         if (ui.endT < 0) {
           ui.endT = 2.2;
-          ui.banner = s.result.text;
+          ui.banner = liveOutcome(s, session.playerId).afk ? 'Your team won — you were away' : s.result.text;
           ui.bannerT = 3;
           const meAv = meEnt();
           if (view && meAv && !meAv.dead) view.event({ type: 'anim', id: meAv.id, anim: s.result.won.includes(session.playerId) ? 'cheer' : 'hit' });
@@ -446,9 +475,9 @@ export function createLive(genre: GenreId): GenreRuntime {
         ui.endT -= dt;
         if (ui.endT <= 0) {
           // one formula with the server's replay verifier (genesis/replay.ts)
-          const { won, perf } = liveOutcome(s, session.playerId);
+          const { won, perf, afk } = liveOutcome(s, session.playerId);
           const online = session.mode === 'online' && session.spec ? { online: true, spec: session.spec } : {};
-          return { won, perf, summary: s.result.text, ...online };
+          return { won, perf, summary: afk ? 'You were away — your team carried this one (no XP).' : s.result.text, ...online };
         }
       }
       return null;
@@ -470,9 +499,12 @@ export function createLive(genre: GenreId): GenreRuntime {
     draw(ctx, g) {
       const s = st();
       const me = meP();
-      if (view && s && sharedAssets) {
-        const r = glSize();
-        if (Math.abs(view.canvas.clientWidth - r.w) > 1 || view.canvas.width === 300) view.resize(r.w, r.h);
+      if (view && s && (sharedAssets || view instanceof FlatView)) {
+        if (view instanceof FlatView) view.target = g;
+        else {
+          const r = glSize();
+          if (Math.abs(view.canvas.clientWidth - r.w) > 1 || view.canvas.width === 300) view.resize(r.w, r.h);
+        }
         view.mode = sim.camera;
         view.zoom = ZOOM[genre] ?? 1;
         view.lookYaw = ui.lookYaw;

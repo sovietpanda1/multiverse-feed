@@ -67,6 +67,7 @@ export class Feed {
     private readonly fx: Fx,
   ) {
     this.xSeq = ledger.state.seq; // main.ts wrote X from this ledger state at boot
+    queueMicrotask(() => (this.ctx.showSpec = (s) => this.hud.setSpec(s, 'online room')));
     const texts = Array.from({ length: TEXT_RING }, () => ({ text: '', color: '#fff' }));
     this.ctx = {
       world,

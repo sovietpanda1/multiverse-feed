@@ -18,7 +18,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { applyEvent, initialState, replay, validateEvent, type LedgerEvent, type LedgerState } from '../shared/ledger-rules.mjs';
 import { statsToArray, type StatVector } from '../src/core/stats';
 import { buildSpec } from '../src/z/generator';
-import type { GameSpec } from '../src/z/schema';
+import { validateSpec, type GameSpec } from '../src/z/schema';
 import { TOPIC_BY_ID } from '../src/z/topics';
 import { makeProjector } from '../src/sim/project';
 import { addHero, applyIntent, createCoop, removeHuman, snapshot, tick, type CoopState, type Intent } from '../src/sim/dndcoop';
@@ -322,7 +322,7 @@ async function joinLive(c: Client, sim: RtSim, topics?: [string, string]): Promi
 }
 
 /** a room running a Genesis-generated game: the server evolves the genome, then runs the VM */
-async function joinGenesis(c: Client, genre: GenreId, topics?: [string, string]): Promise<void> {
+async function joinGenesis(c: Client, genre: GenreId, topics?: [string, string], offered?: GameSpec): Promise<void> {
   const open = [...liveRooms.values()].find(
     (r) => r.genesis && r.spec.genre === genre && !r.st.result && r.st.t < r.st.timeLimit * 0.5 && r.clients.size < r.sim.maxHumans,
   );
@@ -333,8 +333,14 @@ async function joinGenesis(c: Client, genre: GenreId, topics?: [string, string])
   };
   if (!room) {
     const seed = (Date.now() ^ (++roomSeq * 0x9e3779b9)) >>> 0;
-    const spec = specFor(topics, seed, genre);
-    attachGenesis(genesis, spec);
+    // the first player's own feed game, if it is a genuine Genesis output for its spec —
+    // so what they saw in the feed is what the room plays; otherwise the server generates one
+    let spec: GameSpec;
+    if (offered && offered.genre === genre && !validateSpec(offered).length && !genuineGenome(genesis, offered)) spec = structuredClone(offered);
+    else {
+      spec = specFor(topics, seed, genre);
+      attachGenesis(genesis, spec);
+    }
     const sim = genesisSimFor(spec, genesis);
     room = { id: `g${roomSeq}`, genesis: true, sim, spec, st: sim.create(spec, spec.seed, [await init(spec)]), clients: new Set(), events: [], endedAt: 0 };
     liveRooms.set(room.id, room);
@@ -452,7 +458,7 @@ wss.on('connection', (ws) => {
   const refill = setInterval(() => (budget = 45), 1000);
   ws.on('message', async (raw) => {
     if (--budget < 0) return;
-    let msg: { t: string; playerId?: string; name?: string; genre?: string; topics?: [string, string]; genesis?: boolean; intent?: Intent; cmd?: unknown; arg?: unknown };
+    let msg: { t: string; playerId?: string; name?: string; genre?: string; topics?: [string, string]; genesis?: boolean; spec?: GameSpec; intent?: Intent; cmd?: unknown; arg?: unknown };
     try {
       msg = JSON.parse(String(raw));
     } catch {
@@ -462,7 +468,7 @@ wss.on('connection', (ws) => {
       c.playerId = String(msg.playerId);
       c.name = String(msg.name ?? 'Adventurer').replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 16) || 'Adventurer';
       const sim = msg.genre && msg.genre !== 'dnd' ? RT_SIMS[msg.genre as GenreId] : undefined;
-      if (msg.genesis === true && (GENRES as readonly string[]).includes(String(msg.genre))) await joinGenesis(c, msg.genre as GenreId, msg.topics);
+      if (msg.genesis === true && (GENRES as readonly string[]).includes(String(msg.genre))) await joinGenesis(c, msg.genre as GenreId, msg.topics, msg.spec);
       else if (sim) await joinLive(c, sim, msg.topics);
       else await joinRoom(c, msg.topics);
     } else if (msg.t === 'input' && c.live) applyInput(c.live.st, c.playerId, msg);

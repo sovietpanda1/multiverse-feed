@@ -226,6 +226,9 @@ export function genesisSimFor(spec: GameSpec, engine: Genesis | null = genesisSy
       st.players.forEach((pl, i) => {
         if (pl.bot) return;
         const inp = pl.input;
+        // participation (AFK protection): seconds this human actually played
+        if (Math.abs(inp.mx) + Math.abs(inp.my) > 0.1 || inp.a1 || inp.a2) pl.data.active = (pl.data.active ?? 0) + dt;
+        else pl.data.active ??= 0;
         lv.game.input(i, inp.mx, inp.my, inp.a1, inp.a2, camera === 'first' || camera === 'third' ? inp.aim : undefined);
       });
       lv.game.tick(dt);

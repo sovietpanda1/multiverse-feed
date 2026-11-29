@@ -63,7 +63,8 @@ function offline(sim: RtSim, spec: GameSpec, me: PlayerInit): LiveSession {
 
 /** the join request: `genesis` routes a generated game to a Genesis room on the server */
 export function helloMessage(sim: RtSim, spec: GameSpec, me: PlayerInit) {
-  return { t: 'hello', genre: sim.genre, playerId: me.id, name: me.name, topics: spec.topics, genesis: !!spec.genome };
+  // a generated game also offers its spec: a NEW room then runs exactly this game (the server verifies it)
+  return { t: 'hello', genre: sim.genre, playerId: me.id, name: me.name, topics: spec.topics, genesis: !!spec.genome, ...(spec.genome ? { spec } : {}) };
 }
 
 export function openLiveSession(sim: RtSim, spec: GameSpec, me: PlayerInit, timeoutMs = 2500): LiveSession {
