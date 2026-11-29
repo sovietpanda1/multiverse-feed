@@ -279,6 +279,8 @@ interface LiveRoom {
   clients: Set<Client>;
   events: unknown[];
   endedAt: number;
+  /** a fresh generated game waits for its first player to read the how-to card (capped) */
+  waitUntil?: number;
 }
 const liveRooms = new Map<string, LiveRoom>();
 interface Room {
@@ -342,7 +344,7 @@ async function joinGenesis(c: Client, genre: GenreId, topics?: [string, string],
       attachGenesis(genesis, spec);
     }
     const sim = genesisSimFor(spec, genesis);
-    room = { id: `g${roomSeq}`, genesis: true, sim, spec, st: sim.create(spec, spec.seed, [await init(spec)]), clients: new Set(), events: [], endedAt: 0 };
+    room = { id: `g${roomSeq}`, genesis: true, waitUntil: Date.now() + 6000, sim, spec, st: sim.create(spec, spec.seed, [await init(spec)]), clients: new Set(), events: [], endedAt: 0 };
     liveRooms.set(room.id, room);
   } else room.sim.join(room.st, await init(room.spec));
   room.clients.add(c);
@@ -369,6 +371,8 @@ let liveTick = 0;
 setInterval(() => {
   liveTick++;
   for (const room of liveRooms.values()) {
+    if (room.waitUntil && Date.now() < room.waitUntil) continue; // reading the how-to card
+    room.waitUntil = undefined;
     room.sim.tick(room.st, 0.05);
     room.events.push(...room.st.events.splice(0));
     if (room.genesis && room.st.result) for (const c of room.clients) recordOnline(room, c, true);
@@ -471,7 +475,8 @@ wss.on('connection', (ws) => {
       if (msg.genesis === true && (GENRES as readonly string[]).includes(String(msg.genre))) await joinGenesis(c, msg.genre as GenreId, msg.topics, msg.spec);
       else if (sim) await joinLive(c, sim, msg.topics);
       else await joinRoom(c, msg.topics);
-    } else if (msg.t === 'input' && c.live) applyInput(c.live.st, c.playerId, msg);
+    } else if (msg.t === 'ready' && c.live) c.live.waitUntil = undefined; // the card was dismissed: start
+    else if (msg.t === 'input' && c.live) applyInput(c.live.st, c.playerId, msg);
     else if (msg.t === 'cmd' && c.live && typeof msg.cmd === 'string') {
       const arg = typeof msg.arg === 'number' && Number.isFinite(msg.arg) ? msg.arg : undefined;
       c.live.sim.command?.(c.live.st, c.playerId, msg.cmd.slice(0, 16), arg);

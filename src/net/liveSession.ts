@@ -23,6 +23,8 @@ export interface LiveSession {
   close(): void;
   /** RLE input log of an offline Genesis session (the proof the server replays), else null */
   inputLog?(): number[] | null;
+  /** the player is ready (the how-to card closed): a waiting online room starts */
+  ready?(): void;
 }
 
 const STEP = 1 / 30;
@@ -101,6 +103,9 @@ export function openLiveSession(sim: RtSim, spec: GameSpec, me: PlayerInit, time
     },
     inputLog() {
       return fallback?.inputLog?.() ?? null;
+    },
+    ready() {
+      if (!fallback && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'ready' }));
     },
     close() {
       fallback?.close();

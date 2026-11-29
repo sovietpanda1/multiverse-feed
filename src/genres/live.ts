@@ -26,6 +26,9 @@ import { loadTheme, themeFor, type LoadedTheme } from '../three/themes';
 import { genesisSync } from '../genesis/engine';
 import { genesisSimFor } from '../genesis/sim';
 import { liveOutcome } from '../genesis/replay';
+import { guideTarget, howToPlay, type HowTo } from '../genesis/howto';
+import { decodeGenome, type GenomeView } from '../genesis/engine';
+import { archNames } from '../genesis/sim';
 import type { RtSim } from '../rt/core';
 
 /** ?legacy=1 → the old hand-written sims (rt/sims/*) instead of Genesis-generated games */
@@ -62,6 +65,10 @@ export function createLive(genre: GenreId): GenreRuntime {
   let lastDt = 1 / 60;
   let pred: Ent | null = null;
   let lastStateRef: RtState | null = null;
+  // generated onboarding: the card before play, and the genome it was made from
+  let gview: GenomeView | null = null;
+  let howto: HowTo | null = null;
+  let introT = -1;
   const ui = {
     log: [] as { text: string; color: string; t: number }[],
     banner: '',
@@ -379,6 +386,9 @@ export function createLive(genre: GenreId): GenreRuntime {
     enter(ctx) {
       rt.exit?.();
       Object.assign(ui, { log: [], banner: '', bannerT: 0, joy: -1, look: -1, held: new Map(), pulseA1: 0, pulseA2: 0, lookInit: false, endT: -1, sel: -1, prevScores: [], hint: 4 });
+      gview = ctx.spec.genome && !LEGACY ? decodeGenome(ctx.spec.genome) : null;
+      howto = gview ? howToPlay(gview, archNames(ctx.spec, gview)) : null;
+      introT = howto ? 3.5 : -1;
       pred = null;
       lastStateRef = null;
       sim = !LEGACY && ctx.spec.genome && genesisSync() ? genesisSimFor(ctx.spec) : RT_SIMS[genre] ?? (RT_SIMS.roguelike as RtSim);
@@ -439,6 +449,17 @@ export function createLive(genre: GenreId): GenreRuntime {
     update(ctx, dt): GameResult | null {
       lastDt = dt;
       if (!session) return null;
+      // the how-to card: a fresh, generated game is explained before it starts (offline it is
+      // paused; a tap or 3.5 s starts it). Taps used to dismiss it never reach the controls.
+      if (introT > 0 && session.state) {
+        introT -= dt;
+        // a room someone else is already playing cannot wait — keep the card short there
+        if (ctx.input.clicks.length || (session.mode === 'online' && session.state.t > 0.5 && introT < 2)) introT = 0;
+        ctx.input.clicks.length = 0;
+        if (introT <= 0) session.ready?.();
+        if (session.mode === 'online') session.update(dt);
+        return null;
+      }
       session.update(dt);
       // online, the room runs ITS generated game (not the one this feed slot generated):
       // controls, HUD and camera must follow the room's genome
@@ -447,6 +468,8 @@ export function createLive(genre: GenreId): GenreRuntime {
         simSpecId = session.spec.id;
         if (view) view.mode = sim.camera;
         ctx.showSpec?.(session.spec);
+        gview = decodeGenome(session.spec.genome);
+        howto = howToPlay(gview, archNames(session.spec, gview));
         // joined a room running another game: dress it in that game's world
         const roomSpec = session.spec;
         void loadTheme(themeFor(roomSpec)).then((t) => {
@@ -537,7 +560,9 @@ export function createLive(genre: GenreId): GenreRuntime {
       }
       if (sim.camera === 'board') drawPuzzle(ctx, g, s);
       else drawWorldHud(g, s);
+      if (introT <= 0) drawGuide(g, s);
       drawHud(ctx, g, s);
+      if (introT > 0 && howto) drawHowTo(ctx, g, howto);
     },
 
     status(ctx) {
@@ -546,6 +571,111 @@ export function createLive(genre: GenreId): GenreRuntime {
       return `${session.mode === 'online' ? `🌐 ${session.humans.length} online` : '🤖 vs bots'} · ${sim.hud(s, session.playerId)[0] ?? ''}`.slice(0, 80) + (ctx ? '' : '');
     },
   };
+
+  /** where to go: a bouncing marker over the target, or an arrow at the screen edge toward it */
+  function drawGuide(g: CanvasRenderingContext2D, s: RtState): void {
+    if (!view || !gview || !session || s.result) return;
+    const t = guideTarget(gview, s, session.playerId);
+    const meE = meEnt();
+    if (!t || !meE) return;
+    const tp = view.projectEnt(t.id, t.kind === 'building' ? 3 : 2.6) ?? view.projectCell(t.x, t.y, 1.5);
+    const mp = view.projectEnt(meE.id, 1.2) ?? { x: VIEW_W / 2, y: 520, visible: true };
+    const top = PLAY_TOP + 80;
+    const bottom = VIEW_H - 120;
+    const onScreen = tp.visible && tp.x > 16 && tp.x < VIEW_W - 16 && tp.y > top && tp.y < bottom;
+    const pulse = Math.sin(performance.now() / 160);
+    g.save();
+    if (onScreen) {
+      // bouncing chevron above the target
+      const y = tp.y - 14 + pulse * 4;
+      g.fillStyle = '#ffd166';
+      g.strokeStyle = '#000000aa';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(tp.x - 9, y - 10);
+      g.lineTo(tp.x + 9, y - 10);
+      g.lineTo(tp.x, y);
+      g.closePath();
+      g.fill();
+      g.stroke();
+    } else {
+      // an arrow on the screen edge, pointing from you toward the target
+      const ang = Math.atan2(tp.y - mp.y, tp.x - mp.x);
+      const cx = VIEW_W / 2;
+      const cy = (top + bottom) / 2;
+      const rx = VIEW_W / 2 - 26;
+      const ry = (bottom - top) / 2 - 10;
+      const k = Math.min(rx / Math.abs(Math.cos(ang) || 1e-6), ry / Math.abs(Math.sin(ang) || 1e-6));
+      const x = cx + Math.cos(ang) * k;
+      const y = cy + Math.sin(ang) * k;
+      g.translate(x, y);
+      g.rotate(ang);
+      g.globalAlpha = 0.75 + 0.25 * pulse;
+      g.fillStyle = '#ffd166';
+      g.strokeStyle = '#000000aa';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(14, 0);
+      g.lineTo(-8, -11);
+      g.lineTo(-3, 0);
+      g.lineTo(-8, 11);
+      g.closePath();
+      g.fill();
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  /** the generated "how to play" card */
+  function drawHowTo(ctx: GameContext, g: CanvasRenderingContext2D, h: HowTo): void {
+    const x = 22;
+    const w = VIEW_W - 44;
+    const lines = h.rules.length + h.controls.length;
+    const hgt = 128 + lines * 22;
+    const y = Math.max(PLAY_TOP + 60, (VIEW_H - hgt) / 2 - 20);
+    g.save();
+    g.fillStyle = '#000000b8';
+    g.fillRect(0, PLAY_TOP, VIEW_W, VIEW_H - PLAY_TOP);
+    g.fillStyle = '#12151dee';
+    g.strokeStyle = ctx.spec.theme.accent;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.roundRect(x, y, w, hgt, 16);
+    g.fill();
+    g.stroke();
+    g.textAlign = 'center';
+    g.fillStyle = ctx.spec.theme.accent;
+    g.font = 'bold 12px system-ui';
+    g.fillText('HOW TO PLAY · a brand-new generated game', VIEW_W / 2, y + 24);
+    g.fillStyle = '#fff';
+    g.font = 'bold 19px system-ui';
+    g.fillText(h.goal, VIEW_W / 2, y + 52, w - 24);
+    g.textAlign = 'left';
+    let ly = y + 84;
+    g.font = '14px system-ui';
+    for (const r of h.rules) {
+      g.fillStyle = '#ffe9b0';
+      g.fillText(r, x + 18, ly, w - 36);
+      ly += 22;
+    }
+    ly += 6;
+    g.font = '13px system-ui';
+    for (const c of h.controls) {
+      g.fillStyle = '#ffffffb0';
+      g.fillText(c, x + 18, ly, w - 36);
+      ly += 22;
+    }
+    // countdown bar + tap hint
+    g.fillStyle = '#ffffff22';
+    g.fillRect(x + 18, y + hgt - 26, w - 36, 5);
+    g.fillStyle = ctx.spec.theme.accent;
+    g.fillRect(x + 18, y + hgt - 26, (w - 36) * Math.max(0, introT / 3.5), 5);
+    g.textAlign = 'center';
+    g.font = 'bold 12px system-ui';
+    g.fillStyle = '#ffffffcc';
+    g.fillText('tap to start', VIEW_W / 2, y + hgt - 8);
+    g.restore();
+  }
 
   /** nameplates + health bars over bodies, stock over tycoon stations */
   function drawWorldHud(g: CanvasRenderingContext2D, s: RtState): void {

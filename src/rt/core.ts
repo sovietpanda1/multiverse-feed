@@ -21,6 +21,8 @@ export interface Ent {
   name: string;
   team: number;
   owner: string; // player id for avatars / projectiles
+  /** Genesis archetype index (generated games) — what this entity IS in the game's rules */
+  arch?: number;
   x: number;
   y: number;
   vx: number;

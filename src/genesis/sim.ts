@@ -126,6 +126,7 @@ export function genesisSimFor(spec: GameSpec, engine: Genesis | null = genesisSy
         x: e[o + 5], y: e[o + 6], vx: Math.sin(yaw) * sp, vy: Math.cos(yaw) * sp, yaw, r: e[o + 8],
         hp: e[o + 9], maxHp: Math.max(1, e[o + 10]), speed: isAvatar ? view.speed : sp, dmg: 0, cd: 0, t: 0,
         scale: e[o + 11], tag: LOOKS[e[o + 2]] === 'gem' ? Math.max(0, arch) % 3 : Math.round(e[o + 12]), dead: e[o + 14] === 0,
+        ...(arch >= 0 ? { arch } : {}),
       });
     }
     st.ents = ents;
