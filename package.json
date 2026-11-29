@@ -14,7 +14,9 @@
     "mobile": "npm run build:wasm && vite --mode mobile",
     "rea:audit": "node scripts/rea-audit.mjs",
     "server": "npm run build:wasm && esbuild server/game-server.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist-server/game-server.mjs && node dist-server/game-server.mjs",
-    "build:assets": "node scripts/build-assets.mjs"
+    "build:assets": "node scripts/build-assets.mjs",
+    "build:themes": "node scripts/build-themes.mjs",
+    "bake:sprites": "FIREFOX_BIN=${FIREFOX_BIN:-$HOME/.cache/ms-playwright/firefox-1572/firefox/firefox} node scripts/bake-sprites.mjs"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",
@@ -26,6 +28,7 @@
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "esbuild": "^0.28.2",
     "meshoptimizer": "^1.3.0",
+    "playwright-core": "^1.65.1",
     "sharp": "^0.35.5",
     "typescript": "^7.0.2",
     "vite": "^6.4.6",

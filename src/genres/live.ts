@@ -22,6 +22,7 @@ import { playerName } from '../net/coopSession';
 import { loadDndAssets, progress as assetProgress, type DndAssets } from '../three/assets';
 import { RtView } from '../three/rtView';
 import { FlatView } from '../render/flatView';
+import { loadTheme, themeFor, type LoadedTheme } from '../three/themes';
 import { genesisSync } from '../genesis/engine';
 import { genesisSimFor } from '../genesis/sim';
 import { liveOutcome } from '../genesis/replay';
@@ -394,6 +395,7 @@ export function createLive(genre: GenreId): GenreRuntime {
       const flat = () => {
         hideGlCanvas();
         sharedFlat ??= new FlatView();
+        sharedFlat.setTheme(themeFor(ctx.spec));
         view = sharedFlat;
         view.mode = sim.camera;
         start();
@@ -402,12 +404,16 @@ export function createLive(genre: GenreId): GenreRuntime {
       if (typeof document === 'undefined') start(); // headless (tests, server-side tools)
       else if (!canvas) flat();
       else {
-        loadDndAssets()
-          .then((a) => {
+        // the game's world (from its topics) loads alongside the characters; a world that fails
+        // to load falls back to the original dungeon look instead of blocking the game
+        const world = loadTheme(themeFor(ctx.spec)).catch(() => null);
+        Promise.all([loadDndAssets(), world])
+          .then(([a, theme]) => {
             sharedAssets = a;
             if (my !== epoch) return;
             if (!sharedView) sharedView = new RtView(canvas, a); // throws without WebGL
             view = sharedView;
+            view.theme = theme as LoadedTheme | null;
             view.mode = sim.camera;
             const r = glSize();
             view.resize(r.w, r.h);
@@ -441,6 +447,11 @@ export function createLive(genre: GenreId): GenreRuntime {
         simSpecId = session.spec.id;
         if (view) view.mode = sim.camera;
         ctx.showSpec?.(session.spec);
+        // joined a room running another game: dress it in that game's world
+        const roomSpec = session.spec;
+        void loadTheme(themeFor(roomSpec)).then((t) => {
+          if (view instanceof RtView && session?.spec?.id === roomSpec.id) view.theme = t;
+        }).catch(() => undefined);
       }
       for (const e of session.drain()) onEvent(ctx, e);
       for (const l of ui.log) l.t -= dt;

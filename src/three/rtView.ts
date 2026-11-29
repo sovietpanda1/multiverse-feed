@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { attachWeapon, cloneCharacter, type CharKey, type DndAssets, type PieceKey } from './assets';
 import type { CameraMode, Ent, RtEvent, RtState } from '../rt/core';
 import type { GenreId } from '../genres/params';
+import { placePiece, type LoadedTheme } from './themes';
 
 /** metres per sim cell */
 export const S = 2;
@@ -108,6 +109,8 @@ export class RtView {
   /** third/first-person look yaw (radians, sim convention: atan2(dx, dy)) */
   lookYaw = 0;
   private genre: GenreId = 'roguelike';
+  /** the world this game is dressed in (null / dungeon → the original KayKit dungeon look) */
+  theme: LoadedTheme | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement, private readonly a: DndAssets) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -163,12 +166,20 @@ export class RtView {
   }
 
   private buildMap(st: RtState): void {
-    const key = `${st.genre}:${st.seed}:${st.map.w}x${st.map.h}`;
+    const key = `${st.genre}:${st.seed}:${st.map.w}x${st.map.h}:${this.theme?.def.id ?? '-'}:${this.mode === 'third' || this.mode === 'first' ? 'close' : 'far'}`;
     if (key === this.mapKey) return;
     this.mapKey = key;
     this.blockKey = '';
     this.genre = st.genre;
     this.world.clear();
+    // a themed world recolours the lights — restore the original look first
+    this.hemi.color.setHex(0xbfd8ff);
+    this.hemi.groundColor.setHex(0x3a2f25);
+    this.sun.color.setHex(0xfff1dc);
+    if (this.theme && this.theme.def.id !== 'dungeon') {
+      this.buildThemed(st, this.theme);
+      return;
+    }
     const m = st.map;
     const W = m.w;
     const H = m.h;
@@ -263,6 +274,104 @@ export class RtView {
     for (const [key, mats] of Object.entries(cover)) this.instance(key as PieceKey, mats);
   }
 
+  /** instanced copies of a theme piece (one draw per mesh, however many cells use it) */
+  private themedInstances(t: LoadedTheme, name: string, placements: THREE.Matrix4[]): void {
+    if (!placements.length) return;
+    const src = t.pieces.get(name);
+    if (!src) return;
+    src.updateMatrixWorld(true);
+    src.traverse((n) => {
+      const m = n as THREE.Mesh;
+      if (!m.isMesh) return;
+      const im = new THREE.InstancedMesh(m.geometry, m.material, placements.length);
+      placements.forEach((p, i) => im.setMatrixAt(i, new THREE.Matrix4().multiplyMatrices(p, m.matrixWorld)));
+      im.instanceMatrix.needsUpdate = true;
+      this.world.add(im);
+    });
+  }
+
+  /** a themed world: ground, walls from the theme's pieces, dressing outside the arena, its light */
+  private buildThemed(st: RtState, t: LoadedTheme): void {
+    const d = t.def;
+    const m = st.map;
+    const W = m.w;
+    const H = m.h;
+    this.scene.background = new THREE.Color(d.sky);
+    this.scene.fog = new THREE.Fog(d.sky, d.fog[0], d.fog[1]);
+    this.hemi.color.setHex(d.hemi[0]);
+    this.hemi.groundColor.setHex(d.hemi[1]);
+    this.hemi.intensity = d.hemi[2];
+    this.sun.color.setHex(d.sun[0]);
+    this.sun.intensity = d.sun[1];
+    let k = st.seed >>> 0;
+    const rnd = () => ((k = (k * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const isSolid = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H || m.solid[y * W + x] === 1;
+    const at = (x: number, y: number, size: number, rot: number, lift = 0) =>
+      new THREE.Matrix4().compose(new THREE.Vector3((x + 0.5) * S, lift, (y + 0.5) * S), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)), new THREE.Vector3(size, size, size));
+    // ground: a big base plane + a subtle checker so movement reads, or the theme's floor tile
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(W * S + 80, H * S + 80), new THREE.MeshStandardMaterial({ color: d.ground[0], roughness: 1 }));
+    base.rotation.x = -Math.PI / 2;
+    base.position.set((W * S) / 2, -0.02, (H * S) / 2);
+    this.world.add(base);
+    if (d.floor && t.pieces.has(d.floor)) {
+      const tiles: THREE.Matrix4[] = [];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (!isSolid(x, y)) tiles.push(at(x, y, S * 1.001, 0, -0.01));
+      this.themedInstances(t, d.floor, tiles);
+    } else {
+      const alt: THREE.Matrix4[] = [];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + y) % 2 && !isSolid(x, y)) alt.push(at(x, y, S, 0, 0.001));
+      const tile = this.boxes(d.ground[1], alt, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), { flatShading: false });
+      if (tile) this.world.add(tile);
+    }
+    // walls: every solid cell gets one of the theme's pieces (deterministic per cell)
+    const wallsBy = new Map<string, THREE.Matrix4[]>();
+    // a camera close behind the player (third/first person) must see over the walls
+    const close = this.mode === 'third' || this.mode === 'first';
+    const maxH = close ? S * 0.9 : S * 2.4 * (d.wallHeight ?? 1);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        if (!isSolid(x, y)) continue;
+        const name = d.walls[Math.floor(rnd() * d.walls.length)];
+        if (!name) continue;
+        const h = (t.aspect.get(name) ?? 1) * S;
+        const s = h > maxH ? (S * maxH) / h : S;
+        const list = wallsBy.get(name) ?? [];
+        list.push(at(x, y, s * 0.98, Math.floor(rnd() * 4) * (Math.PI / 2)));
+        wallsBy.set(name, list);
+      }
+    for (const [name, mats] of wallsBy) this.themedInstances(t, name, mats);
+    // dressing: a ring OUTSIDE the arena (never on walkable cells, so it can't confuse play)
+    const decoBy = new Map<string, THREE.Matrix4[]>();
+    for (let y = -4; y < H + 4; y++)
+      for (let x = -4; x < W + 4; x++) {
+        if (x >= 0 && y >= 0 && x < W && y < H) continue;
+        if (rnd() > 0.32 || !d.decor.length) continue;
+        const name = d.decor[Math.floor(rnd() * d.decor.length)];
+        const big = /mountain|hill/.test(name) ? 3 : /cloud/.test(name) ? 2 : 0.9;
+        const list = decoBy.get(name) ?? [];
+        list.push(at(x, y, S * big, rnd() * Math.PI * 2, /cloud/.test(name) ? S * 4 : 0));
+        decoBy.set(name, list);
+      }
+    for (const [name, mats] of decoBy) this.themedInstances(t, name, mats);
+    if (st.genre === 'sport') this.buildPitch(W, H);
+  }
+
+  /** an entity drawn with the theme's model for its look (crates, pickups, hazards, buildings…) */
+  private themedBody(e: Ent): THREE.Object3D | null {
+    const t = this.theme;
+    if (!t || t.def.id === 'dungeon') return null;
+    const names = t.def.looks[e.look];
+    if (!names?.length) return null;
+    const name = names[e.id % names.length];
+    const size =
+      e.kind === 'pickup' ? S * 0.42
+      : e.kind === 'prop' ? S * Math.min(0.85, e.r * 2.1)
+      : e.kind === 'building' ? S * 0.95
+      : e.kind === 'mob' ? S * Math.max(0.6, e.r * 2.4)
+      : S * 0.5;
+    return placePiece(t, name, size, 0, e.kind === 'building' ? S * 1.8 : S * 1.1);
+  }
+
   private buildPitch(W: number, H: number): void {
     const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const line = (x: number, z: number, w: number, d: number) => {
@@ -335,6 +444,21 @@ export class RtView {
       body = cloneCharacter(this.a, look as CharKey, look.startsWith('skel') ? undefined : look, loadoutFor(this.genre, look));
       for (const [w, hand] of SKEL_GEAR[look] ?? []) attachWeapon(this.a, body, w as never, hand);
       body.scale.setScalar(e.scale * (e.kind === 'unit' ? 0.85 : 1));
+      const tint = this.theme?.def.foeTint;
+      if (tint && look.startsWith('skel')) {
+        // the world recolours its monsters (zombie green, robot steel, gang purple…)
+        const c = new THREE.Color(tint);
+        body.traverse((n) => {
+          const m = n as THREE.Mesh;
+          if (!m.isMesh) return;
+          const mats = (Array.isArray(m.material) ? m.material : [m.material]).map((x) => {
+            const cl = (x as THREE.MeshStandardMaterial).clone();
+            cl.color?.multiply(c);
+            return cl;
+          });
+          m.material = Array.isArray(m.material) ? mats : mats[0];
+        });
+      }
       root.add(body);
       mixer = new THREE.AnimationMixer(body);
       ring = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false }));
@@ -342,6 +466,8 @@ export class RtView {
       ring.position.y = 0.03;
       ring.scale.setScalar(Math.max(0.8, e.r * S * 1.1));
       root.add(ring);
+    } else if ((body = this.themedBody(e))) {
+      spin = e.kind === 'pickup' ? 1.2 : 0;
     } else if (look === 'building') body = this.building(e);
     else if (look === 'ball') {
       body = new THREE.Mesh(new THREE.IcosahedronGeometry(e.r * S * 1.1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, flatShading: true }));
@@ -540,7 +666,7 @@ export class RtView {
     else this.camTarget.set(ma.x, 0, ma.z);
     if (this.mode === 'first' || this.mode === 'third') this.gun.visible = this.mode === 'first' && !!ma && !ma.dead;
     else this.gun.visible = false;
-    this.lantern.intensity = st.map.kind === 'dungeon' ? 60 : 0;
+    this.lantern.intensity = st.map.kind === 'dungeon' && (!this.theme || this.theme.def.id === 'dungeon') ? 60 : 0;
   }
 
   render(dt: number, st: RtState | null, shakeX = 0, shakeY = 0): void {

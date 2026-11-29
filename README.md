@@ -10,6 +10,8 @@
 
 **לומד מהשחקנים:** כל swipe או סיום מלמד מודל Rust אילו מכניקות אתה (וכולם) באמת משחק, וה-Genesis מעדיף אותן ([§4.7](docs/ARCHITECTURE.md)). **פאזלים אמיתיים:** שלבי דחיפת-ארגזים נוצרים ב-reverse play (פתירים בהגדרה), ו-solver ב-Rust מודד את הקושי שלהם ([§4.9](docs/ARCHITECTURE.md)). **Sessions מאומתים:** השרת מריץ replay של כל משחק offline ב-VM ולא סומך על התוצאה שהלקוח מדווח ([§4.8](docs/ARCHITECTURE.md)).
 
+**עולמות ויזואליים:** כל משחק נבנה בעולם שמתאים לנושאים שלו: עיר, בסיס חלל, מטבח, בית קברות, כפר, טבע, בית, מגרש אימונים או מבוך. הם בנויים מ-10 חבילות KayKit בהיתר CC0, עם ספרייטים אפויים לתצוגה הדו-ממדית ([§4.12](docs/ARCHITECTURE.md)). ‏`npm run build:themes` ו-`npm run bake:sprites` בונים אותם מחדש.
+
 **Architecture Lab:** `npm run dev` ואז http://localhost:5173/lab.html, כדי לראות את X → קרנל → Y, את ה-Z, את האבולוציה, את ה-VM ואת ה-ring עובדים בזמן אמת. משחקי ה-legacy שנכתבו ביד: `?legacy=1`.
 
 ## דרישות
@@ -38,7 +40,7 @@ npm run mobile      # טרמינל 2: HTTPS ב-LAN
 דמו לכל ז'אנר: `?force=dog,bank_heist,fps`. במקום `fps` אפשר כל אחד מ-`tps arpg rpg rts roguelike tycoon simulation puzzle sandbox battlegrounds sport dnd`.
 
 ```bash
-npm test            # 146 טסטים, כולל Genesis: כל 13 הז'אנרים מתפתחים למשחק תקין ש-VM משחק עד הסוף
+npm test            # 156 טסטים, כולל Genesis: כל 13 הז'אנרים מתפתחים למשחק תקין ש-VM משחק עד הסוף
 (cd genesis && cargo test --release)   # טסטי Rust של המנוע: evolution לכל ז'אנר, דטרמיניזם, גנום roundtrip
 ```
 
@@ -98,6 +100,7 @@ tests/                     kernel, ring, Z, genres (smoke), ledger
 ## Attribution
 
 3D characters and dungeon pieces: KayKit Adventurers / Skeletons / Dungeon Remastered by Kay Lousberg (www.kaylousberg.com), CC0 1.0.
+World themes and the baked 2D sprites: KayKit City Builder Bits / Space Base Bits / Restaurant Bits / Halloween Bits / Furniture Bits / Prototype Bits / Medieval Hexagon Pack by Kay Lousberg (www.kaylousberg.com), CC0 1.0 — https://github.com/KayKit-Game-Assets
 
 
 This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") by Wizards of the Coast LLC,

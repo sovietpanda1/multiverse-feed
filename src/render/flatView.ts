@@ -6,6 +6,39 @@
 // ============================================================================
 import type { CameraMode, Ent, RtEvent, RtState } from '../rt/core';
 import { PLAY_TOP, VIEW_H, VIEW_W } from '../genres/runtime';
+import { THEMES, type ThemeId } from '../three/themes';
+
+// ---------------------------------------------------------------- sprite atlases (baked from the 3D packs)
+interface Atlas {
+  img: HTMLImageElement;
+  frames: Record<string, [number, number, number, number]>;
+  ready: boolean;
+}
+const atlases = new Map<string, Atlas>();
+const BASE = ((import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL) || '/';
+function atlas(name: string): Atlas | null {
+  if (typeof Image === 'undefined') return null;
+  let a = atlases.get(name);
+  if (!a) {
+    a = { img: new Image(), frames: {}, ready: false };
+    atlases.set(name, a);
+    const at = a;
+    void fetch(`${BASE}assets/sprites/${name}.json`)
+      .then((r) => r.json())
+      .then((j: { frames: Atlas['frames'] }) => {
+        at.frames = j.frames;
+        at.img.onload = () => (at.ready = true);
+        at.img.src = `${BASE}assets/sprites/${name}.png`;
+      })
+      .catch(() => undefined); // missing atlas → emoji fallback
+  }
+  return a.ready ? a : null;
+}
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+/** darker version of a colour (wall cells, the area around the arena) */
+const shade = (c: number, k: number) => (Math.round(((c >> 16) & 255) * k) << 16) | (Math.round(((c >> 8) & 255) * k) << 8) | Math.round((c & 255) * k);
+const CHAR_LOOKS = new Set(['fighter', 'rogue', 'wizard', 'cleric', 'skel_minion', 'skel_warrior', 'skel_rogue', 'skel_mage']);
+const DUNGEON_LOOKS: Record<string, string> = { crate: 'crates_stacked', chest: 'chest_gold', barrel: 'barrel_large', column: 'column', block: 'crates_stacked' };
 
 export interface FlatMe {
   ent: number;
@@ -38,6 +71,30 @@ export class FlatView {
   private flash = new Map<number, number>();
   private cam = { x: 0, y: 0, s: 34 };
   private me: FlatMe = { ent: -1, team: 0, pred: null };
+  private theme: ThemeId = 'dungeon';
+
+  /** the game's world: walls, props and pickups are drawn with that world's sprites */
+  setTheme(id: ThemeId): void {
+    this.theme = id;
+    atlas('chars');
+    atlas(id);
+  }
+
+  /** draw one sprite (bottom-centred on p) — false when the atlas/frame is not available */
+  private sprite(g: CanvasRenderingContext2D, atlasName: string, frame: string, x: number, y: number, size: number): boolean {
+    const a = atlas(atlasName);
+    const f = a?.frames[frame];
+    if (!a || !f) return false;
+    g.drawImage(a.img, f[0], f[1], f[2], f[3], x - size / 2, y - size * 0.78, size, size);
+    return true;
+  }
+
+  private themedFrame(look: string, id: number): [string, string] | null {
+    if (this.theme === 'dungeon') return DUNGEON_LOOKS[look] ? ['dungeon', DUNGEON_LOOKS[look]] : null;
+    const names = THEMES[this.theme].looks[look as keyof (typeof THEMES)['city']['looks']];
+    if (names?.length) return [this.theme, names[id % names.length]];
+    return DUNGEON_LOOKS[look] ? ['dungeon', DUNGEON_LOOKS[look]] : null;
+  }
 
   resize(): void {
     /* draws in logical coordinates — nothing to do */
@@ -81,7 +138,11 @@ export class FlatView {
   render(_dt: number, st: RtState | null, sx = 0, sy = 0): void {
     const g = this.target;
     if (!g || !st) return;
-    const [floor, alt, wall] = GROUND[st.map.kind] ?? GROUND.arena;
+    const td = THEMES[this.theme];
+    const [floor, alt, wall] =
+      this.theme === 'dungeon' ? GROUND[st.map.kind] ?? GROUND.arena : [hex(td.ground[0]), hex(td.ground[1]), hex(shade(td.ground[0], 0.55))];
+    const wallNames = this.theme === 'dungeon' ? ['wall'] : td.walls;
+    const wallAtlas = this.theme === 'dungeon' ? 'dungeon' : this.theme;
     const s = this.cam.s;
     g.save();
     g.translate(sx, sy);
@@ -101,6 +162,15 @@ export class FlatView {
           g.fillRect(p.x, p.y, s, Math.max(2, s * 0.18));
         }
       }
+    // walls drawn with the world's sprites (row by row, so lower ones overlap upper ones)
+    for (let y = 0; y < m.h; y++)
+      for (let x = 0; x < m.w; x++) {
+        if (m.solid[y * m.w + x] !== 1) continue;
+        const p = this.toScreen(x + 0.5, y + 1);
+        if (p.x < -s || p.y < -s || p.x > VIEW_W + s || p.y > VIEW_H + s * 2) continue;
+        const name = wallNames[(((x * 73856093) ^ (y * 19349663)) >>> 0) % wallNames.length];
+        this.sprite(g, wallAtlas, name, p.x, p.y, s * 1.25);
+      }
     // entities, back to front
     const ents = [...st.ents].sort((a, b) => a.y - b.y);
     for (const e of ents) this.drawEnt(g, e, s);
@@ -109,7 +179,7 @@ export class FlatView {
     g.font = 'bold 10px system-ui';
     g.fillStyle = '#ffffff70';
     g.textAlign = 'right';
-    g.fillText('2D view · WebGL unavailable', VIEW_W - 10, VIEW_H - 104);
+    g.fillText(`2D view · ${THEMES[this.theme].label} · WebGL unavailable`, VIEW_W - 10, VIEW_H - 104);
     g.textAlign = 'left';
   }
 
@@ -134,7 +204,16 @@ export class FlatView {
     g.fill();
     const mine = e.id === this.me.ent;
     const body = e.kind === 'avatar' || e.kind === 'unit' || e.kind === 'mob';
-    if (body || e.kind === 'building') {
+    const tf = CHAR_LOOKS.has(e.look) ? (['chars', e.look] as [string, string]) : this.themedFrame(e.look, e.id);
+    const hasSprite = !!tf && !!atlas(tf[0])?.frames[tf[1]];
+    if (hasSprite && (body || e.kind === 'building')) {
+      // a team ring under the sprite (who is who), white flash on hit
+      g.strokeStyle = this.flash.has(e.id) ? '#ffffff' : mine ? '#ffd166' : TEAM[e.team % TEAM.length];
+      g.lineWidth = mine ? 3 : 2;
+      g.beginPath();
+      g.ellipse(p.x, p.y + r * 0.55, r * 1.05, r * 0.5, 0, 0, Math.PI * 2);
+      g.stroke();
+    } else if (body || e.kind === 'building') {
       const hit = this.flash.has(e.id);
       g.fillStyle = hit ? '#ffffff' : e.kind === 'mob' ? (e.team === 9 ? '#5a1f2b' : TEAM[e.team % TEAM.length]) : TEAM[e.team % TEAM.length] + (e.kind === 'building' ? '' : 'cc');
       g.strokeStyle = mine ? '#ffd166' : '#00000088';
@@ -153,6 +232,13 @@ export class FlatView {
         g.lineTo(p.x + Math.sin(e.yaw) * r * 1.35, p.y + Math.cos(e.yaw) * r * 1.35);
         g.stroke();
       }
+    }
+    // sprites baked from the 3D packs: characters, and the world's own props / pickups
+    const size = CHAR_LOOKS.has(e.look) ? r * 3.2 : e.kind === 'building' ? s * 1.15 : e.kind === 'pickup' ? s * 0.8 : Math.max(s * 0.7, r * 2.6);
+    if (tf && this.sprite(g, tf[0], tf[1], p.x, p.y + r * 0.9, size)) {
+      g.globalAlpha = 1;
+      g.lineWidth = 1;
+      return;
     }
     const glyph = LOOK_GLYPH[e.look];
     if (glyph) {
