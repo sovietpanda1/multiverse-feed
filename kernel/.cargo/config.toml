@@ -1,0 +1,15 @@
+# The kernel IMPORTS the bus memory (it never owns or grows it).
+# 10 pages = 640 KiB fixed. Rust's shadow stack + statics live in page 0 (stack-first),
+# the bus layout starts at 0x10000 (see src/bus/layout.ts → ADDR.BASE).
+[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-C", "target-feature=+simd128",
+  "-C", "link-arg=--import-memory",
+  "-C", "link-arg=--initial-memory=655360",
+  "-C", "link-arg=--max-memory=655360",
+  "-C", "link-arg=-zstack-size=32768",
+  "-C", "link-arg=--stack-first",
+]

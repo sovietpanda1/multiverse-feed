@@ -1,0 +1,39 @@
+{
+  "name": "multiverse-feed",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "dev": "npm run build:wasm && vite",
+    "ledger": "npm run server",
+    "build": "npm run build:wasm && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "npm run build:wasm && vitest run",
+    "typecheck": "tsc --noEmit",
+    "mobile": "npm run build:wasm && vite --mode mobile",
+    "rea:audit": "node scripts/rea-audit.mjs",
+    "server": "npm run build:wasm && esbuild server/game-server.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist-server/game-server.mjs && node dist-server/game-server.mjs",
+    "build:assets": "node scripts/build-assets.mjs"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/node": "^26.6.7",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "esbuild": "^0.28.2",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.5",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6",
+    "vitest": "^5.1.1",
+    "wabt": "^1.0.39"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "ws": "^8.23.0"
+  }
+}

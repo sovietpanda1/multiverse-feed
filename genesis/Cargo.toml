@@ -1,0 +1,17 @@
+[package]
+name = "mvrs-genesis"
+version = "0.1.0"
+edition = "2021"
+description = "Multiverse Genesis — automatic game generation engine: rule genomes, bot playtesting, evolutionary search, and the runtime VM that plays them (Rust → WASM)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

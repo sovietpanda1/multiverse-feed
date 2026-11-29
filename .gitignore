@@ -1,0 +1,20 @@
+# dependencies & builds
+node_modules
+dist
+dist-server
+kernel/target
+genesis/target
+# generated from Rust by `npm run build:wasm`
+src/generated
+# player ledgers / global taste model written by the game server
+data
+# REA audit output (regenerate with `npm run rea:audit`)
+reports/rea
+# machine-local Claude Code settings (absolute local paths)
+.claude/settings.json
+.claude/settings.local.json
+# local env & noise
+.env
+.env.local
+*.log
+.DS_Store

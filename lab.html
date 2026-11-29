@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d12" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <title>Multiverse · Architecture Lab</title>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <h1>Architecture Lab</h1>
+        <p>Every panel runs the real modules: the Rust/WASM kernel, the Z-worker, the Genesis engine and the shared bus.</p>
+      </div>
+      <div class="chips" id="chips"></div>
+      <a class="back" href="/">◀ feed</a>
+    </header>
+
+    <section class="pipeline" id="pipeline" aria-label="pipeline"></section>
+
+    <main class="grid">
+      <section class="panel" id="p-x">
+        <header><span class="tag x">X</span><h2>Player vector</h2><span class="meta" id="x-meta"></span></header>
+        <p class="lede">Raw stats → <code>x̂ = ln(1+s/10)</code> → antisymmetric <code>D(x)</code>. Both run in the Rust SIMD kernel, in place on the bus.</p>
+        <div id="x-sliders" class="sliders"></div>
+        <div class="row">
+          <div class="col"><h3>D(x)</h3><canvas id="d-heat" width="216" height="216"></canvas></div>
+          <div class="col grow"><h3>Kernel timing</h3><div id="k-timing" class="kv"></div></div>
+        </div>
+      </section>
+
+      <section class="panel" id="p-y">
+        <header><span class="tag y">Y</span><h2>Kernel projection</h2>
+          <select id="y-genre" aria-label="genre"></select></header>
+        <p class="lede">The spec's block matrix <code>B^(Y)</code> ⊙ <code>D(x)</code> → local params <code>y_k ∈ [lo, hi]</code> → the 8 VM channels a generated game reads.</p>
+        <div id="y-list" class="bars"></div>
+        <h3>Seat multipliers (what X changes inside the generated game)</h3>
+        <div id="y-chan" class="chips small"></div>
+      </section>
+
+      <section class="panel" id="p-z">
+        <header><span class="tag z">Z</span><h2>Synergy search</h2><button id="z-roll" class="btn">Next spec ▸</button></header>
+        <p class="lede">13 genres × 136 topic pairs × 3 eras, scored and sampled with softmax(τ=6). Z picks <b>what</b> to make; Genesis makes the game.</p>
+        <div id="z-chosen" class="chosen"></div>
+        <table class="tbl" id="z-top"></table>
+      </section>
+
+      <section class="panel wide" id="p-g">
+        <header><span class="tag g">G</span><h2>Genesis · automatic game generation</h2>
+          <button id="g-run" class="btn primary">Generate ▸</button></header>
+        <p class="lede">Rust/WASM: sample genomes from the genre prior → bots play each one (skilled ×2, novice, idle) → fitness → (μ+λ) evolution. Click a dot to inspect that candidate.</p>
+        <div class="row">
+          <div class="col"><canvas id="g-plot" width="520" height="260"></canvas>
+            <div class="legend"><i class="dot ok"></i>valid <i class="dot bad"></i>rejected <i class="dot best"></i>chosen <span class="meta">x = generation · y = fitness · lines = parent → child</span></div>
+          </div>
+          <div class="col grow"><h3 id="g-title">—</h3><div id="g-metrics" class="bars"></div><div id="g-stats" class="kv"></div></div>
+        </div>
+        <h3>Genome <span class="meta">(the game as data: what the VM runs)</span></h3>
+        <ol id="g-genome" class="genome"></ol>
+        <div class="row actions">
+          <button id="g-mutate" class="btn">Mutate</button>
+          <button id="g-pt1" class="btn">Playtest: skilled</button>
+          <button id="g-pt2" class="btn">Playtest: novice</button>
+          <button id="g-pt3" class="btn">Playtest: idle</button>
+          <span id="g-pt" class="meta"></span>
+        </div>
+      </section>
+
+      <section class="panel" id="p-taste">
+        <header><span class="tag t">TASTE</span><h2>What this player keeps playing</h2>
+          <button id="t-like" class="btn">👍 played it</button><button id="t-skip" class="btn">👎 skipped</button></header>
+        <p class="lede">Every session is feedback (swiped in 3 s = −1 … played to the end and won = +1). A Rust NLMS model learns which mechanics you keep, and the evolution ranks playable candidates by it. Rate the game below, then press <b>Generate</b> and watch the choice move.</p>
+        <div id="t-sum" class="kv"></div>
+        <h3>Strongest likes / dislikes</h3>
+        <div id="t-top" class="bars"></div>
+        <div class="row actions"><button id="t-load" class="btn">Load my feed profile</button><button id="t-reset" class="btn">Reset</button><span id="t-msg" class="meta"></span></div>
+      </section>
+
+      <section class="panel" id="p-vm">
+        <header><span class="tag vm">VM</span><h2>Live preview</h2>
+          <label class="switch"><input type="checkbox" id="vm-me" /> I play seat 0</label>
+          <button id="vm-restart" class="btn">Restart</button></header>
+        <p class="lede">The selected genome running in the Genesis VM (Rust/WASM), drawn top-down. With "I play": WASD / arrows, Space = A1, Shift = A2, or drag on the map.</p>
+        <canvas id="vm" width="420" height="420"></canvas>
+        <div id="vm-stats" class="kv"></div>
+      </section>
+
+      <section class="panel" id="p-ring">
+        <header><span class="tag r">BUS</span><h2>Ring · live prefetch</h2>
+          <button id="r-swap" class="btn">Swipe ▲</button>
+          <label class="switch"><input type="checkbox" id="r-auto" /> auto</label></header>
+        <p class="lede">The real Z-worker fills 4 slots of the shared bus. Each slot = spec + block matrix + a freshly evolved genome. A swipe is an atomic pointer swap.</p>
+        <div id="ring" class="ring"></div>
+        <div id="r-ctrl" class="kv"></div>
+        <h3>Worker log</h3>
+        <ol id="r-log" class="log"></ol>
+      </section>
+    </main>
+    <script type="module" src="/src/lab/lab.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+[package]
+name = "mvrs-kernel"
+version = "0.2.0"
+edition = "2021"
+description = "Multiverse X->Y block-matrix normalization kernel (WASM SIMD, zero-copy over the WASM Bus)"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
