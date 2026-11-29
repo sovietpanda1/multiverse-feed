@@ -49,6 +49,7 @@ interface Rect {
 export function createLive(genre: GenreId): GenreRuntime {
   // the rules come from the spec: a Genesis genome (Rust/WASM VM) unless legacy mode
   let sim: RtSim = RT_SIMS[genre] ?? (RT_SIMS.roguelike as RtSim);
+  let simSpecId = '';
   let session: LiveSession | null = null;
   let view: RtView | null = null;
   let lastDt = 1 / 60;
@@ -374,6 +375,7 @@ export function createLive(genre: GenreId): GenreRuntime {
       pred = null;
       lastStateRef = null;
       sim = !LEGACY && ctx.spec.genome && genesisSync() ? genesisSimFor(ctx.spec) : RT_SIMS[genre] ?? (RT_SIMS.roguelike as RtSim);
+      simSpecId = ctx.spec.id;
       const hasDom = typeof localStorage !== 'undefined';
       const id = (hasDom && localStorage.getItem('mvrs.player.v1')) || 'player-local-0001';
       session = openLiveSession(sim, ctx.spec, { id, name: hasDom ? playerName() : 'You', bot: false, p: { ...ctx.p } }, typeof WebSocket === 'undefined' ? 0 : 2500);
@@ -404,6 +406,13 @@ export function createLive(genre: GenreId): GenreRuntime {
       lastDt = dt;
       if (!session) return null;
       session.update(dt);
+      // online, the room runs ITS generated game (not the one this feed slot generated):
+      // controls, HUD and camera must follow the room's genome
+      if (session.mode === 'online' && session.spec?.genome && session.spec.id !== simSpecId && genesisSync()) {
+        sim = genesisSimFor(session.spec);
+        simSpecId = session.spec.id;
+        if (view) view.mode = sim.camera;
+      }
       for (const e of session.drain()) onEvent(ctx, e);
       for (const l of ui.log) l.t -= dt;
       if (ui.bannerT > 0) ui.bannerT -= dt;

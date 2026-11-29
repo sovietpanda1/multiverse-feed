@@ -61,6 +61,11 @@ function offline(sim: RtSim, spec: GameSpec, me: PlayerInit): LiveSession {
   };
 }
 
+/** the join request: `genesis` routes a generated game to a Genesis room on the server */
+export function helloMessage(sim: RtSim, spec: GameSpec, me: PlayerInit) {
+  return { t: 'hello', genre: sim.genre, playerId: me.id, name: me.name, topics: spec.topics, genesis: !!spec.genome };
+}
+
 export function openLiveSession(sim: RtSim, spec: GameSpec, me: PlayerInit, timeoutMs = 2500): LiveSession {
   const queue: RtEvent[] = [];
   let fallback: LiveSession | null = null;
@@ -123,11 +128,17 @@ export function openLiveSession(sim: RtSim, spec: GameSpec, me: PlayerInit, time
   const timer = setTimeout(goOffline, timeoutMs);
   try {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-    ws.onopen = () => ws!.send(JSON.stringify({ t: 'hello', genre: sim.genre, playerId: me.id, name: me.name, topics: spec.topics }));
+    ws.onopen = () => ws!.send(JSON.stringify(helloMessage(sim, spec, me)));
     ws.onmessage = (e) => {
       const msg = JSON.parse(String(e.data));
       if (msg.t === 'joined') {
         clearTimeout(timer);
+        // a generated game must land in a generated room — anything else (an old server, a legacy
+        // room) would be rendered with the wrong rules: play offline instead of hanging
+        if (!!spec.genome !== !!msg.spec?.genome) {
+          console.warn('[live] server offered a different kind of room — playing offline');
+          return goOffline();
+        }
         Object.assign(s, { mode: 'online', spec: msg.spec, state: msg.state, playerId: msg.playerId, age: 0 });
       } else if (msg.t === 'state' && s.mode === 'online') {
         s.state = msg.state;
